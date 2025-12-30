@@ -2,12 +2,8 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-          crossorigin=""/>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-            crossorigin=""></script>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.7.1/dist/maplibre-gl.css">
+    <script src="https://unpkg.com/maplibre-gl@5.7.1/dist/maplibre-gl.js"></script>
     <style>
         html, body {
             height: 100%;
@@ -19,6 +15,28 @@
             height: 100%;
             background: transparent;
         }
+
+        .ntk-popup {
+            max-width: 320px;
+        }
+
+        .ntk-popup h2, .ntk-popup h3 {
+            margin: 6px 0;
+        }
+
+        .ntk-popup table {
+            border-collapse: collapse;
+        }
+
+        .ntk-popup td {
+            padding: 4px;
+        }
+
+        .ntk-marker-img {
+            width: 310px;
+            height: 150px;
+            object-fit: cover;
+        }
     </style>
 
     <meta name="viewport" content="initial-scale=1, maximum-scale=1">
@@ -27,87 +45,120 @@
 <body>
 <div id="map"></div>
 
-<script>
-    var current_position, current_position_circle;
-
-    var polylines = [];
-    var markers = [];
-    // initialize Leaflet
-    let map = L.map('map', {tap: false, zoomControl: false, zoomSnap: 0.5}).setView({lon: 30, lat: 55}, 4);
-
-    L.TileLayer.ColorFilter = L.TileLayer.extend({
-        intialize: function (url, options) {
-            L.TileLayer.prototype.initialize.call(this, url, options);
-        },
-        colorFilter: function () {
-            let VALIDFILTERS = [
-                'blur:px',
-                'brightness:%', 'bright:brightness:%', 'bri:brightness:%',
-                'contrast:%', 'con:contrast:%',
-                'grayscale:%', 'gray:grayscale:%',
-                'hue-rotate:deg', 'hue:hue-rotate:deg', 'hue-rotation:hue-rotate:deg',
-                'invert:%', 'inv:invert:%',
-                'opacity:%', 'op:opacity:%',
-                'saturate:%', 'saturation:saturate:%', 'sat:saturate:%',
-                'sepia:%', 'sep:sepia:%',
-            ]
-
-            let colorFilterOptions = this.options.filter ? this.options.filter : [];
-            let filterSettings = colorFilterOptions.map((opt) => {
-                let filter = opt.toLowerCase().split(':');
-                if (filter.length === 2) {
-                    let match = VALIDFILTERS.find(vf => {
-                        return (vf.split(':')[0] === filter[0]);
-                    });
-                    if (match) {
-                        match = match.split(':');
-                        filter[1] += /^\d+$/.test(filter[1]) ? match[match.length - 1] : ''
-                        return (`${match[match.length - 2]}(${filter[1]})`);
-                    }
-                }
-                return ('');
-            }).join(' ');
-            return (filterSettings);
-        },
-        _initContainer: function () {
-            let tile = L.TileLayer.prototype._initContainer.call(this);
-            this._container.style.filter = this.colorFilter();
-        },
-        updateFilter: function (newFilter) {
-            this.options.filter = newFilter;
-            if (this._container) {
-                this._container.style.filter = this.colorFilter();
-            }
-        },
-    })
-
-
-    L.tileLayer.colorFilter = function (url, options) {
-        return new L.TileLayer.ColorFilter(url, options);
+<style>
+    #marker {
+        background-image: url('https://firebasestorage.googleapis.com/v0/b/edet-gruz-main.appspot.com/o/markers%2FFrame%20679.png?alt=media&token=d16aaf61-26a0-4b0f-a3a7-ed3726d11bfb');
+        background-size: cover;
+        width: 31px;
+        height: 38px;
+        cursor: pointer;
     }
+</style>
+
+<script>
+    let markers = [];
+    let markerById = new Map();
+    let routeSourceId = 'ntk-route';
+    let routeLayerId = 'ntk-route-line';
+    let currentPosMarker = null;
+    const currentPosSrcId = 'ntk-accuracy-src';
+    const currentPosLayerId = 'ntk-accuracy-layer';
+
+    const map = new maplibregl.Map({
+        container: 'map',
+        style: `https://tiles.openfreemap.org/styles/liberty`,
+        center: [30, 55],
+        pitch: 0,
+        zoom: 4,
+        renderWorldCopies: false
+    });
 
 
-    let myFilter = ['invert:0%','bright:100%','contrast:100%','hue:0deg','saturate:100%','sepia:0%'];
-
-    let tileLayer = L.tileLayer.colorFilter('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '<a href="https://wikimediafoundation.org/wiki/Maps_Terms_of_Use">Wikimedia</a>',
-        filter: myFilter,
-        noWrap: true,
-        continuousWorld: false
-    }).addTo(map);
-
-    L.control.scale({imperial: true, metric: true}).addTo(map);
-    map.attributionControl.setPrefix(false);
-
-
-    map.on('click',function (e) {
-        var _lat = e.latlng.lat;
-        var _lon = e.latlng.lng;
+    map.on('click', (e) => {
+        var _lat = e.lngLat.lat;
+        var _lon = e.lngLat.lng;
 
         console.log("click", _lat, _lon);
 
         appState.onMapCl(_lat, _lon);
-    })
+    });
+
+    map.on('load', () => {
+        if (window.parent && typeof window.parent.onCreatedEnd === 'function') {
+            window.parent.onCreatedEnd();
+        }
+
+        const layers = map.getStyle().layers;
+
+        let labelLayerId;
+        for (let i = 0; i < layers.length; i++) {
+            if (layers[i].type === 'symbol' && layers[i].layout['text-field']) {
+                labelLayerId = layers[i].id;
+                break;
+            }
+        }
+
+        map.addSource('openfreemap', {
+            url: `https://tiles.openfreemap.org/planet`,
+            type: 'vector',
+        });
+
+        map.addLayer(
+            {
+                'id': '3d-buildings',
+                'source': 'openfreemap',
+                'source-layer': 'building',
+                'type': 'fill-extrusion',
+                'minzoom': 15,
+                'filter': ['!=', ['get', 'hide_3d'], true],
+                'paint': {
+                    'fill-extrusion-color': [
+                        'interpolate',
+                        ['linear'],
+                        ['get', 'render_height'], 0, 'lightgray', 200, 'royalblue', 400, 'lightblue'
+                    ],
+                    'fill-extrusion-height': [
+                        'interpolate',
+                        ['linear'],
+                        ['zoom'],
+                        15,
+                        0,
+                        16,
+                        ['get', 'render_height']
+                    ],
+                    'fill-extrusion-base': ['case',
+                        ['>=', ['get', 'zoom'], 16],
+                        ['get', 'render_min_height'], 0
+                    ]
+                }
+            },
+            labelLayerId
+        );
+
+    });
+
+
+    function composeCssFilter(arr) {
+        const [blur, invert, gray, bright, contrast, hue, opacity, saturate, sepia] = arr;
+        return [
+            `blur(${blur})`,
+            `invert(${invert})`,
+            `grayscale(${gray})`,
+            `brightness(${bright})`,
+            `contrast(${contrast})`,
+            `hue-rotate(${hue})`,
+            `opacity(${opacity})`,
+            `saturate(${saturate})`,
+            `sepia(${sepia})`
+        ].join(' ');
+    }
+
+    function applyCanvasFilter(cssFilter) {
+        const canvas = map.getCanvas();
+        if (canvas) {
+            canvas.style.filter = cssFilter;
+        }
+    }
 
     _createPolyline = function (points) {
         polylines.forEach(function (item) {
@@ -151,153 +202,252 @@
         return result;
     }
 
-    _addMarkerCustom = function (lat, lon, title, icon, buttons, images, contents) {
-        let html = ``;
-
-        if(images != null){
-          let newId = makeid(5);
-
-          html += `
-            <div style='text-align: center; cursor: e-resize;'>
-              <img style="width: 200px; height: 112px; object-fit: cover;" src="` + images[0] + `" id="` + newId + `"  onclick="imgsrc(` + newId + `, ` + images + `);" />
-            </div>
-          `
+    function buildPopupHtml(title, buttons, images, contents) {
+        let html = `<div class="ntk-popup">`;
+        if (images && images.length) {
+            const newId = Math.random().toString(36).slice(2, 7);
+            html += `<div style="text-align:center; cursor: e-resize;">
+                    <img class="ntk-marker-img" src="${images[0]}" id="${newId}" data-current="0" />
+                    </div>`;
+            html +=
+                `<script>
+                    (function(){
+                      const imageEl = document.getElementById("${newId}");
+                      imageEl.addEventListener('click', function(){
+                        let current = Number(imageEl.dataset.current) || 0;
+                        current = (current + 1) % ${images.length};
+                        imageEl.dataset.current = String(current);
+                        imageEl.src = ${JSON.stringify(images)}[current];
+                      });
+                    })();
+                <\/script>`;
         }
+        html += `<h2>${title}</h2>`;
+        if (contents && contents.length) {
+            console.log('start build contents');
+            console.log(contents.length);
 
-        html += `<h2 style="font-size: 14px">${title}</h2>`;
-
-
-        if(contents != null){
             for (let i = 0; i < contents.length; i++) {
-                var tempObject = JSON.parse(contents[i]);
+                try {
+                    const raw = contents[i];
 
-                html += `<h3 style="font-size: 12px">` + tempObject['title'];
+                    const tempObject = (typeof raw === 'string') ? JSON.parse(raw) : raw;
 
-                try{
-                    if(tempObject['description'] != null){
-                        if(tempObject['description'] !== "null"){
-                            html += `<span style="font-weight: normal; font-size: 12px">` + tempObject['description'] + `</span>`;
-                        }
+                    html += `<h3>${tempObject['title'] || ''}`;
+                    if (tempObject['description'] && tempObject['description'] !== 'null') {
+                        html += `<span style="font-weight: normal"> ${tempObject['description']} </span>`;
                     }
-                }catch (ex){}
-
-                html += `</h3>`;
+                    html += `</h3>`;
+                } catch (ex) {
+                    console.log(ex.toString());
+                }
             }
         }
+        html += `<table><tr>`;
+        if (buttons && buttons.length) {
+            for (let i = 0; i < buttons.length; i++) {
+                try {
+                    const raw = buttons[i];
+                    const mapObject = (typeof raw === 'string') ? JSON.parse(raw) : raw;
 
-        html += `<table>`;
-
-
-        for (let i = 0; i < buttons.length; i++) {
-            const mapObject = JSON.parse(buttons[i]);
-
-            var styleText = '; style="border: none;';
-
-            try{
-                if(mapObject['colorHex'] !== 'null'){
-                    styleText += 'background: ' + mapObject['colorHex'] + ';';
+                    let styleText = 'border:none;';
+                    if (mapObject['colorHex'] && mapObject['colorHex'] !== 'null') styleText += `background:${mapObject['colorHex']};`;
+                    if (mapObject['textColorHex'] && mapObject['textColorHex'] !== 'null') styleText += `color:${mapObject['textColorHex']};`;
+                    if (mapObject['borderRadius'] && mapObject['borderRadius'] !== 'null') styleText += `border-radius:${Number(mapObject['borderRadius'])}px;`;
+                    if (mapObject['height'] && mapObject['height'] !== 'null') styleText += `height:${Number(mapObject['height'])}px;`;
+                    if (mapObject['width'] && mapObject['width'] !== 'null') styleText += `width:${Number(mapObject['width'])}px;`;
+                    html += `<td><button id='` + mapObject['id'] + `' style="` + styleText + `" onClick="printCustomMarker('` + mapObject['id']  + `')">`+ mapObject['name'] + '</button></td>';
+                } catch (ex) {
+                    console.log(ex.toString());
                 }
-            }catch (e) {
-
             }
+        }
+        html += `</tr></table></div>`;
 
-            try{
-                if(mapObject['textColorHex'] !== 'null'){
-                    styleText += 'color: ' + mapObject['textColorHex'] + ';';
-                }
-            }catch (e) {
+        console.log(html);
 
-            }
+        return html;
+    }
 
-            try{
-                if(mapObject['borderRadius'] !== 'null'){
-                    styleText += 'border-radius: ' + Number(mapObject['borderRadius']) + 'px' + ';';
-                }
-            }catch (e) {
+    _addMarker = function (markerString) {
+        let dto = MapMarkerDto.fromJson(markerString);
 
-            }
+        let popup = null;
 
-            try{
-                if(mapObject['height'] !== 'null'){
-                    styleText += 'height: ' + Number(mapObject['height']) + 'px' + ';';
-                }
-            }catch (e) {
-
-            }
-
-
-            styleText += '";';
-
-            html += `<td>`;
-            html += `<button id='` + mapObject['id'] + `' ` + styleText + ` onClick="printCustomMarker('` + mapObject['id']  + `')">`+ mapObject['name'] + '</button>';
-            html += `</td>`;
+        if (dto.isHavePopup){
+            const popupHtml = buildPopupHtml(dto.title, dto.buttons, '', dto.contents);
+            popup = new maplibregl.Popup({offset: 24}).setHTML(popupHtml);
         }
 
-        html += `</table>`;
+        let markerOptions = {};
 
-
-        if(icon !== 'none'){
-            var tempIconObject = JSON.parse(icon);
-
-            var iconOptions = {
-                iconUrl: tempIconObject['iconPath'],
-                iconSize: [Number(tempIconObject['width']), Number(tempIconObject['height'])],
-                iconAnchor: [Number(Number(tempIconObject['width']) / 2), Number(tempIconObject['height'])],
+        if (dto.icon !== null) {
+            try {
+                let ico = JSON.parse(dto.icon);
+                let el = document.createElement('img');
+                el.src = ico['iconPath'];
+                el.width = Number(ico['width']) || 32;
+                el.height = Number(ico['height']) || 32;
+                el.className = 'ntk-marker-icon';
+                markerOptions = {element: el};
+            } catch (_) {
             }
-
-            var customIcon = L.icon(iconOptions);
-
-            var markerOptions = {
-                title: title,
-                clickable: true,
-                draggable: false,
-                icon: customIcon
-            }
-            // Creating a custom icon
-
-
-            var marker = L.marker(L.latLng(lat, lon), markerOptions).bindPopup(
-                html, {maxWidth: "200px"}
-            ).addTo(map);
-
-            markers.push(marker);
-        }else{
-            var marker = L.marker(L.latLng(lat, lon)).bindPopup(
-                html, {maxWidth: "200px"}
-            ).addTo(map);
-
-            markers.push(marker);
+        } else {
+            const el = document.createElement('div');
+            el.id = 'marker';
+            markerOptions = {element: el};
         }
+        let marker = new maplibregl.Marker(markerOptions)
+            .setLngLat([dto.lng, dto.lat]);
+
+        if(dto.isHavePopup){
+            marker.setPopup(popup);
+        }
+
+        marker.addTo(map);
+
+        if(dto.isHavePopup) {
+            marker.getElement().addEventListener('click', function (event) {
+                event.stopPropagation();
+                marker.togglePopup();
+            });
+        }
+
+        markers.push({ id: dto.id, marker });
+        markerById.set(dto.id, marker);
     };
 
-
-    _updateFilter = function (blur, invert, grayscale, bright, contrast, hue, opacity, saturate, sepia) {
-        newFilter = [
-            `blur:${blur}`,
-            `invert:${invert}`,
-            `grayscale:${grayscale}`,
-            `bright:${bright}`,
-            `contrast:${contrast}`,
-            `hue:${hue}`,
-            `opacity:${opacity}`,
-            `saturate:${saturate}`,
-            `sepia:${sepia}`,
-        ];
+    _updateFilter = function (newFilter) {
+        const css = composeCssFilter(newFilter);
+        applyCanvasFilter(css);
 
         console.log('APPLYING NEW FILTER');
-
-        tileLayer.updateFilter(newFilter);
     };
 
     _updateCurrentPosition = function (lat, lon, accuracy) {
-        if (current_position) {
-            map.removeLayer(current_position);
-            map.removeLayer(current_position_circle);
+        if (currentPosMarker) currentPosMarker.remove();
+        currentPosMarker = new maplibregl.Marker({opacity: 0.5}).setLngLat([lon, lat]).addTo(map);
+        const pxRadius = metersToPixelsAtLat(accuracy, lat, map.getZoom());
+
+        const feature = {type: 'Feature', geometry: {type: 'Point', coordinates: [lon, lat]}, properties: {}};
+        if (!map.getSource(currentPosSrcId)) {
+            map.addSource(currentPosSrcId, {type: 'geojson', data: feature});
+            map.addLayer({
+                id: currentPosLayerId,
+                type: 'circle',
+                source: currentPosSrcId,
+                paint: {
+                    'circle-color': '#3388ff',
+                    'circle-opacity': 0.2,
+                    'circle-stroke-color': '#3388ff',
+                    'circle-stroke-width': 1,
+                    'circle-radius': pxRadius
+                }
+            });
+        } else {
+            map.getSource(currentPosSrcId).setData(feature);
+            map.setPaintProperty(currentPosLayerId, 'circle-radius', pxRadius);
+        }
+    };
+
+    _clearAllMarkers = function () {
+        for (const { marker } of markers) {
+            try { marker.remove(); } catch (_) {}
+        }
+        markers = [];
+        markerById.clear();
+    };
+
+    _removeMarker = function (markerId) {
+        const marker = markerById.get(markerId);
+        if (!marker) return;
+
+        try { marker.remove(); } catch (_) {}
+
+        markerById.delete(markerId);
+
+        const idx = markers.findIndex(e => e.id === markerId);
+        if (idx !== -1) markers.splice(idx, 1);
+    };
+
+    _goToPoint = function (lat, lon) {
+        map.easeTo({center: [lon, lat]});
+    };
+
+    _goToPointThenZoom = function (lat, lon, zoom) {
+        map.flyTo({center: [lon, lat], zoom: zoom, speed: 1.2, curve: 1.42});
+    };
+
+    class MapMarkerDto {
+        constructor(obj) {
+            this.raw = obj || {};
+            this.id = this.raw.id ?? null;
+
+            // point: {"coordinates":[lon, lat]}
+            const coords = this.raw.point?.coordinates;
+            this.lat = Array.isArray(coords) ? coords[1] : null;
+            this.lng = Array.isArray(coords) ? coords[0] : null;
+
+            // popup
+            const popup = this.raw.popup || null;
+            this.isHavePopup = popup != null;
+            this.title = popup.title ?? '';
+            this.description = popup.description ?? null;
+
+            // buttons: массив объектов без функций
+            const rawButtons = popup.buttons ?? [];
+            this.buttons = popup.buttons != null ? normalizeButtons(rawButtons) : null;
+
+            // contents: у вас сейчас в JSON это "content": null, но поддержим массив объектов
+            const rawContents = popup.content ?? [];
+            this.contents = Array.isArray(rawContents)
+                ? rawContents.map(c => ({
+                    title: c.title ?? '',
+                    description: c.description ?? null,
+                    hexColor: c.hexColor ?? '#000000'
+                }))
+                : [];
+
+            // icon: объект или null
+            const icon = this.raw.icon || null;
+            this.icon = icon
+                ? {
+                    iconPath: icon.iconUrl ?? icon.iconPath ?? '',
+                    width: Number(icon.width ?? 32),
+                    height: Number(icon.height ?? 32)
+                }
+                : null;
         }
 
-        current_position = L.marker(L.latLng(lat, lon), {opacity: 0.5}).addTo(map);
-        current_position_circle = L.circle(L.latLng(lat, lon), accuracy, {color: 'color', opacity:.5}).addTo(map);
-    };
+        static fromJson(jsonStr) {
+            const obj = JSON.parse(jsonStr);
+            return new MapMarkerDto(obj);
+        }
+    }
+
+    function normalizeButtons(rawButtons) {
+        if (!Array.isArray(rawButtons)) return [];
+        return rawButtons.map((b) => {
+            let obj = b;
+            // если элемент пришёл строкой — распарсить
+            if (typeof obj === 'string') {
+                try { obj = JSON.parse(obj); } catch (_) { obj = {}; }
+            }
+            // если после этого не объект — деградируем до пустого
+            if (obj === null || typeof obj !== 'object') obj = {};
+
+            // поддержка разных возможных имён полей
+            const id = obj.id ?? null;
+            const name = obj.name ?? obj.title ?? '';
+            const height = obj.height != null ? Number(obj.height) : null;
+            const width = obj.width != null ? Number(obj.width) : null;
+            const borderRadius = obj.borderRadius != null ? Number(obj.borderRadius) : null;
+            const colorHex = obj.colorHex ?? null;
+            const textColorHex = obj.textColorHex ?? null;
+
+            return { id, name, height, width, borderRadius, colorHex, textColorHex };
+        });
+    }
 
 
 </script>
