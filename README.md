@@ -3,11 +3,11 @@
 ![GitHub code size in bytes](https://img.shields.io/github/languages/code-size/NOTKATEAMmainAndroidDeveloper/NtkMapView)
 
 
-Crossplatform Flutter map widget, powered with Leaflet(that used OSM)
+Crossplatform Flutter map widget, powered with MapLibre GL JS
 
->> **This package in early development**
-> 
->> *Insert the user's personal data at your own risk, as on the WEB version this may lead to data theft. Be cautious when using such data and do so at your own risk. We are not responsible for data loss.*
+> **This package in early development**
+>
+> *Insert the user's personal data at your own risk, as on the WEB version this may lead to data theft. Be cautious when using such data and do so at your own risk. We are not responsible for data loss.*
 
 >Supported **WASM**
 
@@ -15,15 +15,15 @@ Crossplatform Flutter map widget, powered with Leaflet(that used OSM)
 
 If you need only a blank map create a widget
 ```dart
-NtkMapViewInterface();
+import 'package:ntk_map_view/ntk_map_view.dart';
+
+NtkMapView();
 ```
 <br/>
 
 You may a configure Html file you used to map
 ```dart
-NtkMapViewInterface(
-  mapPath: 'assets/map.html'
-);
+NtkMapView(mapPath: 'assets/map.html');
 ```
 
 <br/>
@@ -32,15 +32,12 @@ If you need to full control with map, then you need to create a map controller i
 <br/>
 Param is viewId, you may set null if you dont need customize it
 ```dart
-  NtkMapControllerInterface ntkMapController = NtkMapControllerInterface.init(null);
+NtkMapController ntkMapController = NtkMapController.init(null);
 ```
 
 Then add you controller to you map widget
 ```dart
-NtkMapViewInterface(
-  mapPath: 'assets/map.html',
-  mapController: ntkMapController,
-);
+NtkMapView(mapController: ntkMapController,);
 ```
 <br/>
 Also you may configure callbacks for map
@@ -48,7 +45,7 @@ Also you may configure callbacks for map
 ## Map callbacks
 You may get callback on map create start
 ```dart
-NtkMapViewInterface(
+NtkMapView(
   onCreateStart: (){
 
   },
@@ -58,7 +55,7 @@ NtkMapViewInterface(
 You may get callback on map create end, this callback return used controller
 
 ```dart
-NtkMapViewInterface(
+NtkMapView(
   onCreateEnd: (controller){
     
   },
@@ -69,7 +66,7 @@ NtkMapViewInterface(
 You may get callback on user tap on map, this callback returned a point on map (LatLng)
 
 ```dart
-NtkMapViewInterface(
+NtkMapView(
   onMapClick: (point) async {
     
   },
@@ -78,30 +75,27 @@ NtkMapViewInterface(
 
 ## Work with controller
 for now moment controller have a next method:
-<br/><br/>**addMarker(LatLng point, Function(LatLng point)? callback)**
-   <br/>add a marker on the map and returned callback when you clicked on it
-<br/><br/>**goToPoint(LatLng point)**
-   <br/>move center camera on point(like panTo in leaflet)
-<br/><br/>**goToPointThenZoom(LatLng point, double zoom)**
-   <br/>move camera and zoom to point(like flyTo in leaflet)
-<br/><br/>**addPolyline(List points)**
-   <br/>create polyline on List of points(also clear all previous polyline)
-<br/><br/>**updateCurrentPosition(LatLng point, double accuracy);**
-<br/>Update current position on map. This create a circle and marker with center in **[point]**. Radius of circle is **[accuracy]** **FOR NOW NOT IMPLEMENTED ON MOBILE**
-<br/><br/>**addCustomMarker(LatLng point, String title, List<String> names, List<Function> acts)**
-   <br/>create marker on point with title, in this marker you may configure a button and its callback
-```dart
-ntkMapController.addCustomMarker(
-  latLng, addressName,
-  ["from",  "to"],
-  [(){
-    this "from" callback
-  },
-  (){
-    this "to" callback
-  },
-])
-```
+
+**addMarker({required MapMarker marker})**
+<br/> Add a marker on the map
+
+**goToPoint(LatLng point)**
+<br/> Move center camera on point(like panTo in leaflet)
+
+**goToPointThenZoom(LatLng point, double zoom)**
+<br/> Move camera and zoom to point(like flyTo in leaflet)
+
+**addPolyline({required MapPolyline polyline})**
+<br/> Create polyline on List of points(also clear all previous polyline)
+
+**updateCurrentPosition(LatLng point, double accuracy);**
+<br/> Update current position on map. This create a circle and marker with center in **[point]**. Radius of circle is **[accuracy]** **FOR NOW NOT IMPLEMENTED ON MOBILE**
+
+**removeAllMarkers();**
+<br/> Remove all markers on the map
+
+**removeMarker({required MapMarker marker});**
+<br/> Remove marker on the map
 
 ## Map filter
 
@@ -121,12 +115,50 @@ MapFilter fields (*above a default value*):
   double sepia = 0;
 ```
 
-## In future
-In next version we may add:
-1. Add a method to choose a tile url
-2. Separate method to clear polyline
-3. Create a method to clear markers
-
-## Additional information
-
-I'm not very good at English, but I hope the provided description will help you understand how to use the plugin
+## Work with controller extended
+### addMarker({required MapMarker marker})
+simple example
+```dart
+MapMarker marker = await ntkMapController.addMarker(
+  MapMarker(
+    // point is required. LatLng
+    point: point,
+    // additional popup
+    popup: MapMarkerPopup(
+      title: 'Point Number $currentMarkersCount',
+      content: [MapMarkerContent(title: 'Simple content', description: 'Simple description')],
+      imageUrls: ['your image url'],
+      buttons: [
+        MapButton(
+          width: 100,
+          height: 40,
+          title: 'Go to point',
+          onTap: () {
+            ntkMapController.goToPoint(point);
+          },
+        ),
+        MapButton(
+          width: 100,
+          height: 40,
+          borderRadius: 15,
+          textColor: Color.fromARGB(255, 255, 255, 255),
+          backgroundColor: Color.fromARGB(255, 255, 0, 150),
+          title: 'Go to point animated',
+          onTap: () {
+            ntkMapController.goToPointThenZoom(point, 8);
+          },
+        ),
+      ],
+    ),
+  ),
+);
+```
+### createPolyline({required MapPolyline polyline})
+simple example
+```dart
+MapPolyline polyline = await ntkMapController.addPolyline(
+  MapPolyline(
+    points: points,
+  ),
+);
+```
