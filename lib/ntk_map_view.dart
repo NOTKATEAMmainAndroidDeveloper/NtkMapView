@@ -5,6 +5,7 @@ export 'src/models/marker/map_marker_popup.dart';
 export 'src/models/marker/map_marker.dart';
 export 'src/models/map_filter_class.dart';
 export 'src/models/map_polyline.dart';
+export 'src/models/map_bounds.dart';
 export 'src/interfaces/ntk_map_controller_interface.dart';
 export 'src/interfaces/ntk_view_interface.dart';
 export 'src/utils/web_aware.dart';

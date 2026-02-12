@@ -1,5 +1,6 @@
 import 'package:latlong2/latlong.dart';
 import 'package:ntk_map_view/ntk_map_view.dart' show MapMarker, MapPolyline, MapFilter, createUniqueUid;
+import 'package:ntk_map_view/src/models/map_bounds.dart';
 import '../mobile/ntk_map_controller_mobile.dart'
 if (dart.library.html) '../web/ntk_map_controller_web.dart'
 if(dart.library.js_interop) '../web/ntk_map_controller_web.dart';
@@ -30,6 +31,9 @@ abstract class NtkMapController {
 
   ///Move camera to [point] and [zoom] (like flyTo in leaflet)
   Future<void> goToPointThenZoom(LatLng point, double zoom);
+
+  ///Move camera to [bounds] and auto zoomed
+  Future<void> goToBounds(MapBounds bounds);
 
   ///Create marker on point with title, in this marker you may configure a button and its callback
   ///on [point]
