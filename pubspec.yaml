@@ -1,6 +1,6 @@
 name: ntk_map_view
 description: "A crossplatform map view for flutter based on leaflet, that provide to create polyline, marker, have many of callbacks to work with map, very high perfomance"
-version: 0.2.0
+version: 0.2.1
 repository: https://github.com/NOTKATEAMmainAndroidDeveloper/NtkMapView
 
 environment:
@@ -12,7 +12,7 @@ dependencies:
     sdk: flutter
   js: ^0.7.2
   latlong2: ^0.9.1
-  webview_flutter: ^4.7.0
+  webview_flutter: ^4.13.1
   web: ^1.1.1
   pointer_interceptor: 0.10.1+2
 

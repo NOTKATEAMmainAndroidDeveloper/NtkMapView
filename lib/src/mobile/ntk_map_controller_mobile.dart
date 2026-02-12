@@ -53,7 +53,7 @@ class NtkMapControllerPlatform implements NtkMapController {
     String json = marker.toJs();
     final String safe = json.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
 
-    await NtkMapViewState.controller.runJavaScript("_addMarker('$safe')");
+    await NtkMapViewState.controller.runJavaScript("_addMarker('$safe', $noCluster)");
 
     return marker;
   }
@@ -61,10 +61,7 @@ class NtkMapControllerPlatform implements NtkMapController {
   ///Create polyline on List of [points] (also clear all previous polyline)
   @override
   Future<MapPolyline> addPolyline({required MapPolyline polyline}) async {
-    List<LatLng> points = polyline.points;
-    List<List<double>> pointsForMap = points.map((LatLng e) => <double>[e.latitude, e.longitude]).toList();
-
-    await NtkMapViewState.controller.runJavaScript('_createPolyline(${<List<List<double>>>[pointsForMap]})');
+    await NtkMapViewState.controller.runJavaScript("_createPolyline('${polyline.toJs()}')");
 
     return polyline;
   }
@@ -118,7 +115,12 @@ class NtkMapControllerPlatform implements NtkMapController {
   }
 
   @override
-  Future<void> loadFontFromAsset({required String fontName, required String fontPath}) {
-    throw UnimplementedError();
+  Future<void> loadFontFromAsset({required String fontName, required String fontPath}) async {
+    await NtkMapViewState.controller.runJavaScript("_setNewFont('$fontName', '$fontPath')");
+  }
+
+  @override
+  Future<void> goToBounds(MapBounds bounds) async {
+    await NtkMapViewState.controller.runJavaScript("_goToBounds('${bounds.toJs()}')");
   }
 }

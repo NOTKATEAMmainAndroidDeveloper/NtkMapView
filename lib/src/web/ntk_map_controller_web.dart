@@ -4,6 +4,7 @@ import 'dart:js_interop_unsafe';
 import 'package:latlong2/latlong.dart';
 import 'package:ntk_map_view/ntk_map_view.dart' show MapMarker, MapPolyline;
 import 'package:ntk_map_view/src/interfaces/ntk_map_controller_interface.dart' show NtkMapController;
+import 'package:ntk_map_view/src/models/map_bounds.dart';
 import 'package:ntk_map_view/src/models/map_filter_class.dart' show MapFilter;
 import 'package:ntk_map_view/src/modules/create_unique_uid.dart' show createUniqueUid;
 import 'package:ntk_map_view/src/utils/fonts_loader.dart';
@@ -34,6 +35,14 @@ class NtkMapControllerPlatform implements NtkMapController {
     js_util.globalContext.callMethodVarArgs(
       '_goToPointThenZoom'.toJS,
       <js_util.JSAny?>[point.latitude.toJS, point.longitude.toJS, zoom.toJS],
+    );
+  }
+
+  @override
+  Future<void> goToBounds(MapBounds bounds) async {
+    js_util.globalContext.callMethodVarArgs(
+      '_goToBounds'.toJS,
+      <js_util.JSAny?>[bounds.toJs().toJS],
     );
   }
 

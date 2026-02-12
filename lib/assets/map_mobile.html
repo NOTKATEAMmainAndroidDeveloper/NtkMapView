@@ -1,15 +1,16 @@
 <html>
 <head>
-    <meta charset="utf-8" />
+    <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.7.1/dist/maplibre-gl.css">
-    <script src="https://unpkg.com/maplibre-gl@5.7.1/dist/maplibre-gl.js"></script>
+    <link rel='stylesheet' href='https://unpkg.com/maplibre-gl@5.17.0/dist/maplibre-gl.css'/>
+    <script src='https://unpkg.com/maplibre-gl@5.17.0/dist/maplibre-gl.js'></script>
     <style>
         html, body {
             height: 100%;
             padding: 0;
             margin: 0;
         }
+
         #map {
             width: 100%;
             height: 100%;
@@ -40,7 +41,6 @@
     </style>
 
     <meta name="viewport" content="initial-scale=1, maximum-scale=1">
-
 </head>
 <body>
 <div id="map"></div>
@@ -58,15 +58,84 @@
 <script>
     let markers = [];
     let markerById = new Map();
+    let polylines = [];
+    let polylineById = new Map();
     let routeSourceId = 'ntk-route';
     let routeLayerId = 'ntk-route-line';
     let currentPosMarker = null;
+
+    let markersGeoJSON = {
+        type: 'FeatureCollection',
+        features: []
+    };
+
+    let noClusterMarkersGeoJSON = {
+        type: 'FeatureCollection',
+        features: []
+    };
+
     const currentPosSrcId = 'ntk-accuracy-src';
     const currentPosLayerId = 'ntk-accuracy-layer';
 
+    let loadedIcons = new Map();
+    let pendingMarkers = [];
+
+    function getIconNameFromUrl(url) {
+        let hash = 0;
+        for (let i = 0; i < url.length; i++) {
+            const char = url.charCodeAt(i);
+            hash = ((hash << 5) - hash) + char;
+            hash = hash & hash; // Convert to 32bit integer
+        }
+        return 'icon-' + Math.abs(hash).toString(36);
+    }
+
+    async function ensureIconLoaded(iconUrl) {
+        const iconName = getIconNameFromUrl(iconUrl);
+
+        if (loadedIcons.has(iconUrl) && map.hasImage(iconName)) {
+            return loadedIcons.get(iconUrl);
+        }
+
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+
+            img.onload = function () {
+                try {
+                    if (!map.hasImage(iconName)) {
+                        map.addImage(iconName, img);
+
+                        const iconData = {
+                            name: iconName,
+                            width: img.width,
+                            height: img.height
+                        };
+                        loadedIcons.set(iconUrl, iconData);
+                        resolve(iconData);
+                    } else {
+                        resolve(loadedIcons.get(iconUrl));
+                    }
+                } catch (e) {
+                    console.log("ERROR_INTERNAL", e.toString());
+                    reject(e);
+                }
+            };
+
+            img.onerror = function (err) {
+                reject(new Error('Icon load failed'));
+            };
+
+            img.src = iconUrl;
+        });
+    }
+
+
+    let styleUrl = 'https://tiles.openfreemap.org/styles/bright';
+
     const map = new maplibregl.Map({
         container: 'map',
-        style: `https://tiles.openfreemap.org/styles/liberty`,
+        style: styleUrl,
         center: [30, 55],
         pitch: 0,
         zoom: 4,
@@ -78,16 +147,28 @@
         var _lat = e.lngLat.lat;
         var _lon = e.lngLat.lng;
 
+        const features = map.queryRenderedFeatures(e.point, {
+            layers: ['clusters', 'unclustered-point', 'nocluster-point']
+        });
+
+        if (features.length > 0) {
+            return;
+        }
+
         console.log("click", _lat, _lon);
 
         appState.onMapCl(_lat, _lon);
     });
 
-    map.on('load', () => {
-        if (window.parent && typeof window.parent.onCreatedEnd === 'function') {
-            window.parent.onCreatedEnd();
+    map.on('styledata', () => {
+        const style = map.getStyle();
+        if (!style.glyphs) {
+            style.glyphs = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
+            map.setStyle(style);
         }
+    });
 
+    map.on('load', () => {
         const layers = map.getStyle().layers;
 
         let labelLayerId;
@@ -97,6 +178,11 @@
                 break;
             }
         }
+
+        const expr = ['coalesce', ['get', 'name:ru'], ['get', 'name']];
+        ['label_country_1', 'label_country_2', 'label_country_3'].forEach(id => {
+            map.setLayoutProperty(id, 'text-field', expr);
+        });
 
         map.addSource('openfreemap', {
             url: `https://tiles.openfreemap.org/planet`,
@@ -135,8 +221,209 @@
             labelLayerId
         );
 
+        map.addSource('markers-source', {
+            type: 'geojson',
+            data: markersGeoJSON,
+            cluster: true,
+            clusterMaxZoom: 16,
+            clusterRadius: 50
+        });
+
+        map.addSource('nocluster-markers-source', {
+            type: 'geojson',
+            data: noClusterMarkersGeoJSON
+        });
+
+        const img = new Image(50, 65);
+        img.crossOrigin = 'anonymous';
+
+        img.onload = function () {
+            const canvas = document.createElement('canvas');
+            canvas.width = 31;
+            canvas.height = 38;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, 31, 38);
+
+            try {
+                map.addImage('default-marker', img);
+            } catch (e) {
+                console.error('addImage error:', e);
+            }
+
+            map.addLayer({
+                id: 'clusters',
+                type: 'circle',
+                source: 'markers-source',
+                filter: ['has', 'point_count'],
+                paint: {
+                    'circle-color': [
+                        'step',
+                        ['get', 'point_count'],
+                        '#602FC8', 10, '#7D2378', 30, '#F05050'
+                    ],
+                    'circle-radius': [
+                        'step',
+                        ['get', 'point_count'], 15, 10, 20, 30, 25
+                    ]
+                },
+                layout: {
+                    'circle-sort-key': ['get', 'point_count']
+                }
+            });
+
+            map.setPaintProperty('clusters', 'circle-radius-transition', {
+                duration: 300,
+                delay: 0
+            });
+
+            map.setPaintProperty('clusters', 'circle-color-transition', {
+                duration: 300,
+                delay: 0
+            });
+
+            map.addLayer({
+                id: 'cluster-count',
+                type: 'symbol',
+                source: 'markers-source',
+                filter: ['has', 'point_count'],
+                layout: {
+                    'text-field': '{point_count_abbreviated}',
+                    'text-font': ['Noto Sans Regular'],
+                    'text-size': 12
+                },
+                paint: {
+                    'text-color': '#ffffff'
+                }
+            });
+
+            map.addLayer({
+                id: 'unclustered-point',
+                type: 'symbol',
+                source: 'markers-source',
+                filter: ['!', ['has', 'point_count']],
+                layout: {
+                    'icon-image': ['coalesce', ['get', 'iconName'], 'default-marker'],
+                    'icon-size': ['coalesce', ['get', 'iconScale'], 1],
+                    'icon-allow-overlap': true,
+                    'icon-anchor': 'bottom'
+                }
+            });
+
+            map.addLayer({
+                id: 'nocluster-point',
+                type: 'symbol',
+                source: 'nocluster-markers-source',
+                layout: {
+                    'icon-image': ['coalesce', ['get', 'iconName'], 'default-marker'],
+                    'icon-size': ['coalesce', ['get', 'iconScale'], 1],
+                    'icon-allow-overlap': true,
+                    'icon-anchor': 'bottom'
+                }
+            });
+
+            map.on('click', 'clusters', async (e) => {
+                const features = map.queryRenderedFeatures(e.point, {
+                    layers: ['clusters']
+                });
+                const clusterId = features[0].properties.cluster_id;
+                const zoom = await map.getSource('markers-source').getClusterExpansionZoom(clusterId);
+                map.easeTo({
+                    center: features[0].geometry.coordinates,
+                    zoom: zoom
+                });
+            });
+
+            map.on('click', 'unclustered-point', handleMarkerClick);
+
+            map.on('click', 'nocluster-point', handleMarkerClick);
+
+            map.on('mouseenter', 'clusters', () => {
+                map.getCanvas().style.cursor = 'pointer';
+            });
+
+            map.on('mouseleave', 'clusters', () => {
+                map.getCanvas().style.cursor = '';
+            });
+
+            map.on('mouseenter', 'unclustered-point', () => {
+                map.getCanvas().style.cursor = 'pointer';
+            });
+
+            map.on('mouseleave', 'unclustered-point', () => {
+                map.getCanvas().style.cursor = '';
+            });
+
+            map.on('mouseenter', 'nocluster-point', () => {
+                map.getCanvas().style.cursor = 'pointer';
+            });
+
+            map.on('mouseleave', 'nocluster-point', () => {
+                map.getCanvas().style.cursor = '';
+            });
+        };
+
+        img.onerror = function (e) {
+            console.error('Image load failed:', e);
+        };
+
+        img.src = 'https://firebasestorage.googleapis.com/v0/b/edet-gruz-main.appspot.com/o/markers%2FFrame%20679.png?alt=media&token=d16aaf61-26a0-4b0f-a3a7-ed3726d11bfb';
+
+        if (window.parent && typeof window.parent.onCreatedEnd === 'function') {
+            window.parent.onCreatedEnd();
+        }
     });
 
+    function handleMarkerClick(e) {
+        const coordinates = e.features[0].geometry.coordinates.slice();
+        const props = e.features[0].properties;
+
+        if (props.popupData) {
+            try {
+                const popupData = JSON.parse(props.popupData);
+
+                const {html, imageId} = buildPopupHtml(
+                    popupData.title,
+                    popupData.buttons,
+                    popupData.images,
+                    popupData.contents,
+                    popupData.fontName
+                );
+
+                const popup = new maplibregl.Popup({maxWidth: '300px'})
+                    .setLngLat(coordinates)
+                    .setHTML(html)
+                    .addTo(map);
+
+                if (imageId && popupData.images && popupData.images.length > 1) {
+                    setTimeout(() => {
+                        const imageEl = document.getElementById(imageId);
+
+                        if (imageEl && !imageEl.dataset.listenerAttached) {
+                            imageEl.dataset.listenerAttached = 'true';
+                            imageEl.style.cursor = 'pointer';
+
+                            imageEl.addEventListener('click', function (evt) {
+                                evt.stopPropagation();
+
+                                try {
+                                    const images = JSON.parse(imageEl.dataset.images || '[]');
+                                    let current = Number(imageEl.dataset.current) || 0;
+                                    current = (current + 1) % images.length;
+                                    imageEl.dataset.current = String(current);
+                                    imageEl.src = images[current];
+                                } catch (e) {
+                                    console.error('Error switching image:', e);
+                                }
+                            });
+                        }
+                    }, 100);
+                }
+            } catch (e) {
+                console.error('❌ Error:', e);
+                console.error('Stack:', e.stack);
+            }
+        }
+    }
 
     function composeCssFilter(arr) {
         const [blur, invert, gray, bright, contrast, hue, opacity, saturate, sepia] = arr;
@@ -160,20 +447,47 @@
         }
     }
 
-    _createPolyline = function (points) {
-        polylines.forEach(function (item) {
-            map.removeLayer(item)
-        });
-        console.log("start polyline create");
+    _updateMapStyle = function (styleUrl) {
+        if (map && styleUrl) {
+            map.setStyle(styleUrl);
+            console.log('Map style updated to:', styleUrl);
+        }
+    };
 
-        var polyline = L.polyline(points, {
-            color: 'red',
-            opacity: 1,
-            weight: 3,
-            clickable: false
-        }).addTo(map);
+    _createPolyline = function (polylineString) {
+        let dto = PolylineDto.fromJson(polylineString);
 
-        polylines.push(polyline);
+        const sourceId = `polyline-source-${dto.id}`;
+        const layerId = `polyline-layer-${dto.id}`;
+
+        if (map.getLayer(layerId)) {
+            map.removeLayer(layerId);
+        }
+        if (map.getSource(sourceId)) {
+            map.removeSource(sourceId);
+        }
+
+        const coords = dto.points;
+        const data = {
+            type: 'Feature',
+            geometry: {type: 'LineString', coordinates: coords},
+            properties: {id: dto.id}
+        };
+
+        map.addSource(sourceId, {type: 'geojson', data});
+        map.addLayer({
+            id: layerId,
+            type: 'line',
+            source: sourceId,
+            paint: {
+                'line-color': dto.color || '#f00',
+                'line-opacity': dto.opacity || 1.0,
+                'line-width': dto.width || 3
+            }
+        }, 'clusters');
+
+        polylines.push({id: dto.id, sourceId, layerId});
+        polylineById.set(dto.id, {sourceId, layerId});
     };
 
     _clearAllMarkers = function () {
@@ -182,11 +496,11 @@
         });
     };
 
-    printCoordinat = function (lat, lon){
+    printCoordinat = function (lat, lon) {
         console.log("point", lat, lon)
     }
 
-    printCustomMarker = function (actionId){
+    printCustomMarker = function (actionId) {
         console.log("custommarker", actionId)
     }
 
@@ -202,40 +516,34 @@
         return result;
     }
 
-    function buildPopupHtml(title, buttons, images, contents) {
+    function buildPopupHtml(title, buttons, images, contents, fontName) {
         let html = `<div class="ntk-popup">`;
-        if (images && images.length) {
-            const newId = Math.random().toString(36).slice(2, 7);
-            html += `<div style="text-align:center; cursor: e-resize;">
-                    <img class="ntk-marker-img" src="${images[0]}" id="${newId}" data-current="0" />
-                    </div>`;
-            html +=
-                `<script>
-                    (function(){
-                      const imageEl = document.getElementById("${newId}");
-                      imageEl.addEventListener('click', function(){
-                        let current = Number(imageEl.dataset.current) || 0;
-                        current = (current + 1) % ${images.length};
-                        imageEl.dataset.current = String(current);
-                        imageEl.src = ${JSON.stringify(images)}[current];
-                      });
-                    })();
-                <\/script>`;
-        }
-        html += `<h2>${title}</h2>`;
-        if (contents && contents.length) {
-            console.log('start build contents');
-            console.log(contents.length);
+        let imageId = null;
 
+        if (images && images.length) {
+            imageId = 'img-' + Math.random().toString(36).slice(2, 9);
+
+            const imagesJson = JSON.stringify(images).replace(/"/g, '&quot;');
+
+            html += `<div style="text-align:center">
+            <img class="ntk-marker-img" src="${images[0]}"
+                 id="${imageId}"
+                 data-current="0"
+                 data-images="${imagesJson}" />
+            </div>`;
+        }
+
+        html += `<div style="font-family: '${fontName}'; font-weight: normal; font-size: 16px">${title}</div>`;
+
+        if (contents && contents.length) {
             for (let i = 0; i < contents.length; i++) {
                 try {
                     const raw = contents[i];
-
                     const tempObject = (typeof raw === 'string') ? JSON.parse(raw) : raw;
 
-                    html += `<h3>${tempObject['title'] || ''}`;
+                    html += `<h3 style="font-size: 14px; font-family: '${tempObject['fontName'] || ''}'">${tempObject['title'] || ''}`;
                     if (tempObject['description'] && tempObject['description'] !== 'null') {
-                        html += `<span style="font-weight: normal"> ${tempObject['description']} </span>`;
+                        html += `<span style="font-size: 14px; font-weight: normal; font-family: '${tempObject['fontNameDescription'] || ''}"> ${tempObject['description']} </span>`;
                     }
                     html += `</h3>`;
                 } catch (ex) {
@@ -243,6 +551,7 @@
                 }
             }
         }
+
         html += `<table><tr>`;
         if (buttons && buttons.length) {
             for (let i = 0; i < buttons.length; i++) {
@@ -256,7 +565,7 @@
                     if (mapObject['borderRadius'] && mapObject['borderRadius'] !== 'null') styleText += `border-radius:${Number(mapObject['borderRadius'])}px;`;
                     if (mapObject['height'] && mapObject['height'] !== 'null') styleText += `height:${Number(mapObject['height'])}px;`;
                     if (mapObject['width'] && mapObject['width'] !== 'null') styleText += `width:${Number(mapObject['width'])}px;`;
-                    html += `<td><button id='` + mapObject['id'] + `' style="` + styleText + `" onClick="printCustomMarker('` + mapObject['id']  + `')">`+ mapObject['name'] + '</button></td>';
+                    html += `<td><button id="${mapObject['id']}" style="${styleText}" onclick="window.parent.customCl && window.parent.customCl('${mapObject['id']}')">${mapObject['name'] || ''}</button></td>`;
                 } catch (ex) {
                     console.log(ex.toString());
                 }
@@ -264,57 +573,65 @@
         }
         html += `</tr></table></div>`;
 
-        console.log(html);
-
-        return html;
+        return {html, imageId};
     }
 
-    _addMarker = function (markerString) {
+    _addMarker = async function (markerString, noCluster = false) {
         let dto = MapMarkerDto.fromJson(markerString);
 
-        let popup = null;
+        let iconName = 'default-marker';
+        let iconScale = 1;
 
-        if (dto.isHavePopup){
-            const popupHtml = buildPopupHtml(dto.title, dto.buttons, '', dto.contents);
-            popup = new maplibregl.Popup({offset: 24}).setHTML(popupHtml);
+        if (dto.icon && dto.icon.iconPath) {
+            try {
+                const iconUrl = dto.icon.iconPath;
+                const iconData = await ensureIconLoaded(iconUrl);
+                iconName = iconData.name;
+
+                const targetWidth = dto.icon.width;
+                const actualWidth = iconData.width;
+                iconScale = targetWidth / actualWidth;
+            } catch (e) {
+                iconName = 'default-marker';
+                iconScale = 1;
+            }
         }
 
-        let markerOptions = {};
+        const feature = {
+            type: 'Feature',
+            geometry: {
+                type: 'Point',
+                coordinates: [dto.lng, dto.lat]
+            },
+            properties: {
+                id: dto.id,
+                popupData: dto.isHavePopup ? JSON.stringify({
+                    title: dto.title,
+                    fontName: dto.fontName,
+                    buttons: dto.buttons,
+                    images: dto.images,
+                    contents: dto.contents
+                }) : null,
+                iconName: iconName,
+                iconScale: iconScale
+            }
+        };
 
-        if (dto.icon !== null) {
-            try {
-                let ico = JSON.parse(dto.icon);
-                let el = document.createElement('img');
-                el.src = ico['iconPath'];
-                el.width = Number(ico['width']) || 32;
-                el.height = Number(ico['height']) || 32;
-                el.className = 'ntk-marker-icon';
-                markerOptions = {element: el};
-            } catch (_) {
+        if (noCluster) {
+            noClusterMarkersGeoJSON.features.push(feature);
+            const source = map.getSource('nocluster-markers-source');
+            if (source) {
+                source.setData(noClusterMarkersGeoJSON);
             }
         } else {
-            const el = document.createElement('div');
-            el.id = 'marker';
-            markerOptions = {element: el};
-        }
-        let marker = new maplibregl.Marker(markerOptions)
-            .setLngLat([dto.lng, dto.lat]);
-
-        if(dto.isHavePopup){
-            marker.setPopup(popup);
+            markersGeoJSON.features.push(feature);
+            const source = map.getSource('markers-source');
+            if (source) {
+                source.setData(markersGeoJSON);
+            }
         }
 
-        marker.addTo(map);
-
-        if(dto.isHavePopup) {
-            marker.getElement().addEventListener('click', function (event) {
-                event.stopPropagation();
-                marker.togglePopup();
-            });
-        }
-
-        markers.push({ id: dto.id, marker });
-        markerById.set(dto.id, marker);
+        markerById.set(dto.id, {...feature, noCluster});
     };
 
     _updateFilter = function (newFilter) {
@@ -351,23 +668,76 @@
     };
 
     _clearAllMarkers = function () {
-        for (const { marker } of markers) {
-            try { marker.remove(); } catch (_) {}
-        }
+        markersGeoJSON.features = [];
+        noClusterMarkersGeoJSON.features = [];
+
+        map.getSource('markers-source').setData(markersGeoJSON);
+        map.getSource('nocluster-markers-source').setData(noClusterMarkersGeoJSON);
+
         markers = [];
         markerById.clear();
     };
 
-    _removeMarker = function (markerId) {
-        const marker = markerById.get(markerId);
-        if (!marker) return;
+    _clearAllPolyline = function () {
+        for (const {sourceId, layerId} of polylines) {
+            try {
+                if (map.getLayer(layerId)) {
+                    map.removeLayer(layerId);
+                }
+                if (map.getSource(sourceId)) {
+                    map.removeSource(sourceId);
+                }
+            } catch (e) {
+                console.error('Failed to remove polyline:', e);
+            }
+        }
+        polylines = [];
+        polylineById.clear();
+    };
 
-        try { marker.remove(); } catch (_) {}
+    _removePolyline = function (polylineId) {
+        const polyline = polylineById.get(polylineId);
+        if (!polyline) return;
+
+        if (map.getLayer(polyline.layerId)) {
+            map.removeLayer(polyline.layerId);
+        }
+        if (map.getSource(polyline.sourceId)) {
+            map.removeSource(polyline.sourceId);
+        }
+
+        polylineById.delete(polylineId);
+        const idx = polylines.findIndex(p => p.id === polylineId);
+        if (idx !== -1) polylines.splice(idx, 1);
+    };
+
+    _removeMarker = function (markerId) {
+        const markerData = markerById.get(markerId);
+        if (!markerData) return;
+
+        const isNoCluster = !!markerData.noCluster;
+        const targetGeoJSON = isNoCluster ? noClusterMarkersGeoJSON : markersGeoJSON;
+        const targetSourceId = isNoCluster ? 'nocluster-markers-source' : 'markers-source';
+
+        targetGeoJSON.features = targetGeoJSON.features.filter(
+            f => f.properties && f.properties.id !== markerId
+        );
+
+        const src = map.getSource(targetSourceId);
+        if (src) {
+            try {
+                src.setData(targetGeoJSON);
+            } catch (e) {
+                console.error('setData error while removing marker:', e);
+            }
+        }
 
         markerById.delete(markerId);
 
-        const idx = markers.findIndex(e => e.id === markerId);
-        if (idx !== -1) markers.splice(idx, 1);
+        const idx = markers.findIndex(m => m && m.id === markerId);
+        if (idx !== -1) {
+            markers.splice(idx, 1);
+        }
     };
 
     _goToPoint = function (lat, lon) {
@@ -378,45 +748,98 @@
         map.flyTo({center: [lon, lat], zoom: zoom, speed: 1.2, curve: 1.42});
     };
 
+    _goToBounds = function (boundsString) {
+        let dto = BoundsDto.fromJson(boundsString);
+
+        map.fitBounds(dto.points, {padding: 20});
+        console.log(dto.points);
+    };
+
+    window.parent._setNewFont = function (fontName, font) {
+        const style = document.createElement('style');
+        style.textContent = `
+            @font-face {
+              font-family: '${fontName}';
+              src: url(data:font/truetype;charset=utf-8;base64,${font}) format('truetype');
+            }
+        `;
+        document.head.appendChild(style);
+    };
+
+    class PolylineDto {
+        constructor(obj) {
+            this.raw = obj || {};
+            this.id = this.raw.id ?? null;
+            const rawPoints = this.raw.points ?? null;
+
+            this.points = Array.isArray(rawPoints)
+                ? rawPoints.map(c => ([c[0], c[1]]))
+                : [];
+        }
+
+        static fromJson(jsonStr) {
+            const obj = JSON.parse(jsonStr);
+            return new PolylineDto(obj);
+        }
+    }
+
+    class BoundsDto {
+        constructor(obj) {
+            this.raw = obj || {};
+            const rawPoints = this.raw.points ?? null;
+
+            this.points = Array.isArray(rawPoints)
+                ? rawPoints.map(c => ([c[0], c[1]]))
+                : [];
+        }
+
+        static fromJson(jsonStr) {
+            const obj = JSON.parse(jsonStr);
+            return new BoundsDto(obj);
+        }
+    }
+
     class MapMarkerDto {
         constructor(obj) {
             this.raw = obj || {};
             this.id = this.raw.id ?? null;
 
-            // point: {"coordinates":[lon, lat]}
             const coords = this.raw.point?.coordinates;
             this.lat = Array.isArray(coords) ? coords[1] : null;
             this.lng = Array.isArray(coords) ? coords[0] : null;
 
-            // popup
             const popup = this.raw.popup || null;
             this.isHavePopup = popup != null;
-            this.title = popup.title ?? '';
-            this.description = popup.description ?? null;
+            this.title = popup?.title ?? '';
+            this.fontName = popup?.fontName ?? '';
+            this.description = popup?.description ?? null;
 
-            // buttons: массив объектов без функций
-            const rawButtons = popup.buttons ?? [];
-            this.buttons = popup.buttons != null ? normalizeButtons(rawButtons) : null;
+            const images = popup?.images ?? [];
+            this.images = Array.isArray(images) ? images : [];
 
-            // contents: у вас сейчас в JSON это "content": null, но поддержим массив объектов
-            const rawContents = popup.content ?? [];
+            const rawButtons = popup?.buttons ?? [];
+            this.buttons = popup?.buttons != null ? normalizeButtons(rawButtons) : null;
+
+            const rawContents = popup?.content ?? [];
             this.contents = Array.isArray(rawContents)
                 ? rawContents.map(c => ({
                     title: c.title ?? '',
                     description: c.description ?? null,
-                    hexColor: c.hexColor ?? '#000000'
+                    hexColor: c.hexColor ?? '#000000',
+                    fontName: c.fontName ?? '',
+                    fontNameDescription: c.fontNameDescription ?? ''
                 }))
                 : [];
 
-            // icon: объект или null
             const icon = this.raw.icon || null;
             this.icon = icon
                 ? {
-                    iconPath: icon.iconUrl ?? icon.iconPath ?? '',
+                    iconPath: icon.iconUrl ?? '',
                     width: Number(icon.width ?? 32),
                     height: Number(icon.height ?? 32)
                 }
                 : null;
+
         }
 
         static fromJson(jsonStr) {
@@ -429,14 +852,17 @@
         if (!Array.isArray(rawButtons)) return [];
         return rawButtons.map((b) => {
             let obj = b;
-            // если элемент пришёл строкой — распарсить
+
             if (typeof obj === 'string') {
-                try { obj = JSON.parse(obj); } catch (_) { obj = {}; }
+                try {
+                    obj = JSON.parse(obj);
+                } catch (_) {
+                    obj = {};
+                }
             }
-            // если после этого не объект — деградируем до пустого
+
             if (obj === null || typeof obj !== 'object') obj = {};
 
-            // поддержка разных возможных имён полей
             const id = obj.id ?? null;
             const name = obj.name ?? obj.title ?? '';
             const height = obj.height != null ? Number(obj.height) : null;
@@ -445,7 +871,7 @@
             const colorHex = obj.colorHex ?? null;
             const textColorHex = obj.textColorHex ?? null;
 
-            return { id, name, height, width, borderRadius, colorHex, textColorHex };
+            return {id, name, height, width, borderRadius, colorHex, textColorHex};
         });
     }
 

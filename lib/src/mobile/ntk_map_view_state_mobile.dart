@@ -56,6 +56,8 @@ class NtkMapViewState extends State<NtkMapView> {
     } catch (_) {}
   }
 
+  String getStyleUrl() => widget.styleUrl;
+
   @override
   void initState() {
     if (mounted) {
@@ -76,7 +78,10 @@ class NtkMapViewState extends State<NtkMapView> {
       ).then(
         (_) {
           controller.runJavaScript("console.log('HELLO From Flutter!!')");
-          widget.onCreateEnd?.call(widget.controller! as NtkMapControllerPlatform);
+          Future<void>.delayed(Duration(milliseconds: 500))
+              .then((_) => controller.runJavaScript("_updateMapStyle('${getStyleUrl()}')"));
+          Future<void>.delayed(Duration(milliseconds: 500)).then((_) => WidgetsBinding.instance
+              .addPostFrameCallback((_) => widget.onCreateEnd?.call(widget.controller! as NtkMapControllerPlatform)));
           controller.setOnConsoleMessage((JavaScriptConsoleMessage message) {
             if (message.message.toString().contains('click')) {
               List<String> cor = message.message.split(' ');
@@ -87,6 +92,8 @@ class NtkMapViewState extends State<NtkMapView> {
             } else if (message.message.toString().contains('custommarker')) {
               List<String> cor = message.message.split(' ');
               customMarkerTapButton(cor[1].toString());
+            } else if(message.message.toString().contains('ERROR_INTERNAL')){
+              debugPrint(message.message.toString());
             }
           });
         },
@@ -99,12 +106,6 @@ class NtkMapViewState extends State<NtkMapView> {
   Widget build(BuildContext context) {
     Size size = MediaQuery.of(context).size;
 
-    return SizedBox(
-      height: size.height,
-      width: size.width,
-      child: WebViewWidget(
-        controller: controller,
-      ),
-    );
+    return SizedBox(height: size.height, width: size.width, child: WebViewWidget(controller: controller));
   }
 }
